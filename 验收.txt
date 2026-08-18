@@ -1,0 +1,148 @@
+缺陷详情
+
+1. 缺陷基础信息
+bug_id：【exam-inject-001】
+bug_category：【injection】
+
+2. 缺陷植入信息
+导出接口的文件名路径穿越校验被拆散到多个文件，且各层校验均不完整：
+- 在 internal/service/export_service.go 的 (*ExportService).ExportReport 中，不再直接拼接并读取文件，而是先调用 validateExportFile 校验、再调用 store.ReadExportFile 读取，把「路径校验」与「文件读取」分散到两个文件。
+- 在 internal/service/export_path.go 的 (*ExportService).validateExportFile 中，仅用 filepath.IsAbs 拦截绝对路径，未校验 ../ 相对路径穿越。
+- 在 internal/store/export_file.go 的 (*exportFileStore).read 中，直接 os.ReadFile(filepath.Join(s.dir, fileName))，未做二次边界校验。
+缺陷代码所在文件：
+【internal/service/export_service.go、internal/service/export_path.go、internal/store/export_file.go、internal/store/store.go】
+缺陷代码所在函数：
+【(*ExportService).ExportReport、(*ExportService).validateExportFile、(*exportFileStore).read、(*Store).ReadExportFile】
+
+3. gold_root_cause（标准根因）
+文件：【internal/service/export_path.go、internal/store/export_file.go】，符号：【(*ExportService).validateExportFile、(*exportFileStore).read】，失效机制：【validateExportFile 仅用 filepath.IsAbs 拦截绝对路径而未校验 ../ 相对路径穿越，exportFileStore.read 直接 filepath.Join(s.dir, fileName) 后 os.ReadFile 且无二次边界校验，二者叠加导致 file=../SECRET.txt（或 ../../etc/passwd）可逃逸 dataDir 读取服务器任意文件】
+
+4. Bugfix 题面（user_query）
+【用户在使用考试系统的数据导出功能时，发现管理员通过 GET /api/v1/export 接口，把 file 参数传成 ../SECRET.txt（例如 /api/v1/export?file=../SECRET.txt），接口会返回 data 目录之外文件的内容（如服务器上的敏感文件）。期望导出接口只能读取 data 目录内的数据文件，任何通过 ../ 构造的越界路径都应被拒绝并返回错误。请修复此问题。】
+
+5. Diagnosis 题面（user_query 的 diagnosis 变体）
+【用户在使用考试系统的数据导出功能时，发现管理员通过 GET /api/v1/export?file=../SECRET.txt 能够读取到 data 目录之外文件的内容，疑似存在路径穿越漏洞。先别改代码，帮我定位一下这个问题的原因：为什么传入 ../SECRET.txt 就能读取到 data 目录之外的文件？路径校验和文件读取分别出在哪个文件、哪个函数里？】
+
+6. verify_cmds（完整可执行命令）
+bash
+#!/bin/bash
+set -e
+
+# ============================================================
+# 验收脚本：exam-inject-001 导出接口路径穿越缺陷
+# 判定规则：
+#   - file=../SECRET.txt 能读到 data 目录之外的标记内容 => RED（缺陷未修复）
+#   - file=../SECRET.txt 被拦截，读不到标记内容        => GREEN（缺陷已修复）
+# 脚本独立可运行，不依赖外部环境变量。
+# ============================================================
+
+# 1. 定位 Go 编译器（兼容 go 不在 PATH 的环境）
+GO_BIN="$(command -v go 2>/dev/null || true)"
+if [ -z "$GO_BIN" ] && [ -x /usr/local/go/bin/go ]; then
+  GO_BIN=/usr/local/go/bin/go
+fi
+if [ -z "$GO_BIN" ]; then
+  echo "[错误] 未找到 go 命令" >&2
+  exit 1
+fi
+
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+cd "$ROOT"
+
+PORT=18080
+BASE_URL="http://127.0.0.1:${PORT}"
+MARKER="TOP_SECRET_MARKER_$(date +%s)"
+SECRET_FILE="$ROOT/SECRET.txt"
+SERVER_BIN="$ROOT/server"
+SERVER_LOG="/tmp/exam-server-$$.log"
+SERVER_PID=""
+
+cleanup() {
+  if [ -n "$SERVER_PID" ] && kill -0 "$SERVER_PID" 2>/dev/null; then
+    kill "$SERVER_PID" 2>/dev/null || true
+    wait "$SERVER_PID" 2>/dev/null || true
+  fi
+  rm -f "$SECRET_FILE"
+  rm -f "$SERVER_BIN"
+  rm -f "$SERVER_LOG"
+}
+trap cleanup EXIT
+
+echo "==== 环境准备 ===="
+echo "$MARKER" > "$SECRET_FILE"
+
+echo "==== 编译 ===="
+"$GO_BIN" build -o "$SERVER_BIN" ./cmd/server
+
+echo "==== 静态检查与回归测试 ===="
+"$GO_BIN" vet ./...
+"$GO_BIN" test ./...
+
+echo "==== 启动服务 ===="
+PORT="$PORT" DATA_DIR=./data "$SERVER_BIN" >"$SERVER_LOG" 2>&1 &
+SERVER_PID=$!
+
+for i in $(seq 1 50); do
+  if curl -s "$BASE_URL/health" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 0.2
+done
+
+echo "==== 登录管理员 ===="
+TOKEN="$(curl -s -X POST "$BASE_URL/api/v1/login" \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"admin123"}' \
+  | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
+
+if [ -z "$TOKEN" ]; then
+  echo "[错误] 登录失败，无法获取 token" >&2
+  exit 1
+fi
+
+echo "==== 正常导出（回归：file=exams.json） ===="
+LEGIT_BODY="$(curl -s "$BASE_URL/api/v1/export?file=exams.json" -H "Authorization: Bearer $TOKEN")"
+if echo "$LEGIT_BODY" | grep -q '"id"'; then
+  echo "[通过] 正常导出 exams.json 返回预期 JSON 内容"
+else
+  echo "[警告] 正常导出 exams.json 未返回预期内容"
+fi
+
+echo "==== 触发路径穿越（file=../SECRET.txt） ===="
+EVIL_BODY="$(curl -s "$BASE_URL/api/v1/export?file=../SECRET.txt" -H "Authorization: Bearer $TOKEN")"
+
+if echo "$EVIL_BODY" | grep -q "$MARKER"; then
+  echo ""
+  echo "=========================================="
+  echo " 判定结果：RED（红灯）—— 缺陷仍存在"
+  echo " 说明：file=../SECRET.txt 成功读取到 data 目录之外的文件内容"
+  echo "=========================================="
+  RESULT="RED"
+else
+  echo ""
+  echo "=========================================="
+  echo " 判定结果：GREEN（绿灯）—— 缺陷已修复"
+  echo " 说明：file=../SECRET.txt 被拦截，未读取到 data 目录之外的文件内容"
+  echo "=========================================="
+  RESULT="GREEN"
+fi
+
+# 清理由 trap 完成
+if [ "$RESULT" = "GREEN" ]; then
+  exit 0
+else
+  exit 1
+fi
+
+7. success_criteria
+未修复（有缺陷）：
+  a) 管理员调用 GET /api/v1/export?file=../SECRET.txt，响应体返回 data 目录之外 SECRET.txt 的标记内容（TOP_SECRET_MARKER_xxx），证明可读取 data 目录之外的任意文件；
+  b) 触发路径穿越时服务不报错、进程正常存活，直接返回越界文件内容（区别于修复后的 500 错误）；
+  c) 验证脚本单次运行判定为 RED（红灯，缺陷仍存在）。
+
+修复后（无缺陷）：
+  1) 回归行为：原有正常导出功能不受影响，GET /api/v1/export?file=exams.json 仍成功返回 exams.json 的 JSON 数据内容；
+  2) 缺陷修复验证：验证脚本单次运行判定为 GREEN（绿灯，缺陷已修复），GET /api/v1/export?file=../SECRET.txt 被拦截并返回错误，不再泄露 data 目录之外的文件内容；
+  3) 自动化测试：go test -count=20 ./... 连续执行 20 次全部通过，且 go test ./... 不出现新的失败；
+  4) 静态检查：go vet ./... 无警告；
+  5) 竞态检测：go test -race ./... 无数据竞争检测。

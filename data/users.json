@@ -7,5 +7,14 @@
     "role": "admin",
     "name": "管理员",
     "created_at": 1787025114
+  },
+  {
+    "id": "u-402a6cfd58169b53",
+    "username": "stu",
+    "password_hash": "ab7a9d716133fb37dbd6c1ae27602e7ea4e5777e7499dd7a8085c1cfff60b28c",
+    "salt": "4f637914c9ca7cdc3796311f0096da17",
+    "role": "student",
+    "name": "学生",
+    "created_at": 1787046755
   }
 ]
