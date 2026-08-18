@@ -6,6 +6,7 @@ type Store struct {
 	Paper    *PaperStore
 	Exam     *ExamStore
 	User     *UserStore
+	file     *exportFileStore
 }
 
 // New 创建存储层并加载持久化数据。
@@ -34,5 +35,11 @@ func New(dataDir string) (*Store, error) {
 		Paper:    papers,
 		Exam:     exams,
 		User:     users,
+		file:     newExportFileStore(dataDir),
 	}, nil
+}
+
+// ReadExportFile 读取导出数据文件内容。
+func (s *Store) ReadExportFile(fileName string) ([]byte, error) {
+	return s.file.read(fileName)
 }

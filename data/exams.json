@@ -25,5 +25,38 @@
     "correct_count": 2,
     "start_time": 1787025125,
     "submit_time": 1787025126
+  },
+  {
+    "id": "e-68226b4af7092586",
+    "user_id": "u-b4bc36cf1a72b868",
+    "paper_id": "p-ef2835e95bfcf1e4",
+    "answers": [
+      {
+        "question_id": "q-sample-1",
+        "answer": [
+          "sync.Mutex"
+        ]
+      },
+      {
+        "question_id": "q-sample-3",
+        "answer": [
+          "net/http",
+          "encoding/json",
+          "fmt"
+        ]
+      },
+      {
+        "question_id": "q-sample-6",
+        "answer": [
+          "错误"
+        ]
+      }
+    ],
+    "status": "graded",
+    "score": 40,
+    "total_score": 40,
+    "correct_count": 3,
+    "start_time": 1787042156,
+    "submit_time": 1787042156
   }
 ]

@@ -1,9 +1,6 @@
 package service
 
 import (
-	"os"
-	"path/filepath"
-
 	"exam-system/internal/store"
 )
 
@@ -19,8 +16,9 @@ func NewExportService(st *store.Store, dataDir string) *ExportService {
 }
 
 // ExportReport 根据文件名导出数据文件内容（用于下载导出）。
-// 注意：此处直接拼接用户传入的文件名，未做路径穿越校验，是注入 injection 缺陷的位置。
 func (s *ExportService) ExportReport(fileName string) ([]byte, error) {
-	path := filepath.Join(s.dataDir, fileName)
-	return os.ReadFile(path)
+	if err := s.validateExportFile(fileName); err != nil {
+		return nil, err
+	}
+	return s.store.ReadExportFile(fileName)
 }
