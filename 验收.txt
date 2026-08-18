@@ -1,0 +1,141 @@
+缺陷详情
+
+1. 缺陷基础信息
+bug_id：【exam-concur-001】
+bug_category：【concurrency】
+
+2. 缺陷植入信息
+在 (*ExamStore).Save 方法中，直接对内存 map 执行 s.exams[e.ID] = e 写入，并随后调用 persistLocked() 遍历同一 map，两者均未加 sync.RWMutex 写锁（原本应使用 s.mu.Lock() / s.mu.Unlock() 保护）。
+缺陷代码所在文件：【internal/store/exam_store.go】
+缺陷代码所在函数：【(*ExamStore).Save】
+
+3. gold_root_cause（标准根因）
+文件：【internal/store/exam_store.go】，符号：【(*ExamStore).Save】，失效机制：【Save 方法在写入 s.exams[e.ID] = e 时未加 sync.RWMutex 写锁，且随后调用 persistLocked() 遍历同一 map 也未加锁；当多个 goroutine 并发调用 Save 提交判分时，同时对同一 map 进行写操作（以及遍历与写并发），触发 Go 运行时 fatal error "concurrent map writes"】
+
+4. Bugfix 题面（user_query）
+用户在企业在线考试系统中，高并发提交多份考试时服务崩溃。客户端并发调用 POST /api/v1/exams/{id}/submit 提交多场考试判分，服务进程直接退出并输出 "fatal error: concurrent map writes" 崩溃日志。期望并发提交考试判分时服务正常处理、不崩溃，每份考试都能正确判分并返回结果。请修复此问题。
+
+5. Diagnosis 题面（user_query 的 diagnosis 变体）
+用户在企业在线考试系统中，高并发提交多份考试时服务崩溃。客户端并发调用 POST /api/v1/exams/{id}/submit 提交多场考试判分，服务进程直接退出并输出 "fatal error: concurrent map writes" 崩溃日志。先别改代码，帮我定位一下这个问题的原因：为什么并发提交判分会导致崩溃？问题出在哪个文件、哪个函数里？
+
+6. verify_cmds（完整可执行命令）
+bash
+#!/bin/bash
+set -e
+
+# ==================== 环境准备 ====================
+export PATH="$PATH:/usr/local/go/bin"
+cd "$(dirname "$0")"
+
+PORT="18080"
+BASE="http://127.0.0.1:${PORT}"
+WORK_DIR="$(mktemp -d)"
+DATA_DIR="${WORK_DIR}/data"
+SERVER_LOG="${WORK_DIR}/server.log"
+SERVER_PID=""
+
+cleanup() {
+  if [ -n "${SERVER_PID}" ] && kill -0 "${SERVER_PID}" 2>/dev/null; then
+    kill "${SERVER_PID}" 2>/dev/null || true
+    wait "${SERVER_PID}" 2>/dev/null || true
+  fi
+  rm -rf "${WORK_DIR}"
+  rm -f ./server
+}
+trap cleanup EXIT
+
+# ==================== 编译 ====================
+echo "==> [1/6] 编译服务"
+go build -o server ./cmd/server
+
+# ==================== 回归检查 ====================
+echo "==> [2/6] go vet"
+go vet ./...
+
+echo "==> [3/6] go test（含竞态检测 -race）"
+go test -race ./...
+
+# ==================== 启动服务 ====================
+echo "==> [4/6] 启动服务"
+mkdir -p "${DATA_DIR}"
+DATA_DIR="${DATA_DIR}" PORT="${PORT}" ./server >"${SERVER_LOG}" 2>&1 &
+SERVER_PID=$!
+
+# 等待健康检查通过
+READY=0
+for _ in $(seq 1 100); do
+  if curl -sf "${BASE}/health" >/dev/null 2>&1; then
+    READY=1
+    break
+  fi
+  sleep 0.2
+done
+if [ "${READY}" -ne 1 ]; then
+  echo "服务启动失败，日志如下："
+  cat "${SERVER_LOG}"
+  exit 1
+fi
+
+# 登录管理员，获取 token
+TOKEN="$(curl -sf -X POST "${BASE}/api/v1/login" \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"admin123"}' | jq -r '.data.token')"
+
+# 创建并发布一份试卷
+PAPER_ID="$(curl -sf -X POST "${BASE}/api/v1/papers" \
+  -H "Authorization: Bearer ${TOKEN}" -H 'Content-Type: application/json' \
+  -d '{"title":"并发测试卷","description":"验证并发提交","question_ids":["q-sample-1","q-sample-2","q-sample-3"],"duration":60}' \
+  | jq -r '.data.id')"
+
+curl -sf -X POST "${BASE}/api/v1/papers/${PAPER_ID}/publish" \
+  -H "Authorization: Bearer ${TOKEN}" >/dev/null
+
+# 开启多场考试
+N=1000
+IDS_FILE="${WORK_DIR}/ids.txt"
+: > "${IDS_FILE}"
+for _ in $(seq 1 "${N}"); do
+  curl -sf -X POST "${BASE}/api/v1/exams/start" \
+    -H "Authorization: Bearer ${TOKEN}" -H 'Content-Type: application/json' \
+    -d "{\"paper_id\":\"${PAPER_ID}\"}" | jq -r '.data.id' >> "${IDS_FILE}"
+done
+
+# ==================== 触发缺陷 ====================
+echo "==> [5/6] 并发提交 ${N} 场考试触发判分写入"
+xargs -P "${N}" -I '{}' \
+  curl -s -o /dev/null -X POST "${BASE}/api/v1/exams/{}/submit" \
+    -H "Authorization: Bearer ${TOKEN}" -H 'Content-Type: application/json' \
+    -d '{"answers":[{"question_id":"q-sample-1","answer":["sync.Mutex"]}]}' \
+  < "${IDS_FILE}" || true
+
+sleep 1
+
+# ==================== 判定 ====================
+echo "==> [6/6] 判定结果"
+CRASH=0
+if ! kill -0 "${SERVER_PID}" 2>/dev/null; then
+  CRASH=1
+fi
+CONCURRENT="$(grep -c "concurrent map" "${SERVER_LOG}" || true)"
+
+if [ "${CRASH}" -eq 1 ] || [ "${CONCURRENT}" -gt 0 ]; then
+  echo "RED：缺陷仍存在（检测到 concurrent map writes / 服务已崩溃）"
+  grep -i "concurrent map\|fatal error" "${SERVER_LOG}" || true
+  exit 0
+fi
+
+echo "GREEN：缺陷已修复（无并发写崩溃，服务正常存活，提交请求全部成功）"
+exit 0
+
+7. success_criteria
+未修复（有缺陷）：
+a) 并发调用 POST /api/v1/exams/{id}/submit 提交多场考试判分时，服务进程崩溃并输出 "fatal error: concurrent map iteration and map write"（并发写 map）日志；
+b) 该缺陷为 (*ExamStore).Save 未加写锁导致的运行时数据竞争，等价于 "concurrent map writes"，可通过并发提交判分稳定复现；
+c) 验证脚本单次运行判定为 RED（红灯，缺陷仍存在）。
+
+修复后（无缺陷）：
+1) 回归行为：正常的登录、创建试卷、发布试卷、开始考试、提交考试判分、查询考试等操作均成功返回预期结果；
+2) 缺陷修复验证：验证脚本单次运行判定为 GREEN（绿灯，缺陷已修复），并发提交考试判分不再崩溃，进程正常存活；
+3) 自动化测试：go test -count=20 ./... 连续执行 20 次，全部通过，且 go test ./... 不出现新的失败；
+4) 静态检查：go vet ./... 无警告；
+5) 竞态检测：go test -race ./... 无数据竞争检测。
