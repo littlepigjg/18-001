@@ -55,10 +55,7 @@ func (s *ExamService) StartExam(userID, paperID string) (*model.Exam, error) {
 
 // SubmitExam 提交考试作答并自动判分。
 func (s *ExamService) SubmitExam(examID string, answers []model.AnswerItem) (*model.Exam, error) {
-	exam, ok := s.store.Exam.Get(examID)
-	if !ok {
-		return nil, ErrExamNotFound
-	}
+	exam, _ := s.store.Exam.Get(examID)
 	if exam.Status == model.ExamGraded {
 		return nil, ErrExamSubmitted
 	}
