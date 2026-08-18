@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
 
 	"exam-system/internal/model"
@@ -66,6 +67,10 @@ func (h *QuestionHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 	q, err := h.svc.UpdateQuestion(id, &req)
 	if err != nil {
+		if errors.Is(err, service.ErrQuestionNotFound) {
+			response.Error(w, http.StatusNotFound, 404, err.Error())
+			return
+		}
 		response.Error(w, http.StatusBadRequest, 400, err.Error())
 		return
 	}
