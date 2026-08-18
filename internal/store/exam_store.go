@@ -84,8 +84,6 @@ func (s *ExamStore) Create(e *model.Exam) error {
 
 // Save 保存（更新）考试记录，提交判分后使用。
 func (s *ExamStore) Save(e *model.Exam) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.exams[e.ID] = e
 	return s.persistLocked()
 }
