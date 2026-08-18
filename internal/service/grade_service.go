@@ -57,14 +57,11 @@ func (s *GradeService) Grade(exam *model.Exam) error {
 
 // compareAnswer 判断某题作答是否正确（多选排序后比较，避免顺序影响）。
 func compareAnswer(q *model.Question, answer []string) bool {
-	if len(answer) != len(q.Answer) {
-		return false
-	}
 	a := append([]string(nil), answer...)
 	b := append([]string(nil), q.Answer...)
 	sort.Strings(a)
 	sort.Strings(b)
-	for i := range a {
+	for i := 0; i < len(a) || i < len(b); i++ {
 		if strings.TrimSpace(a[i]) != strings.TrimSpace(b[i]) {
 			return false
 		}
