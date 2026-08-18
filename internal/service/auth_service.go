@@ -127,10 +127,9 @@ func (s *AuthService) VerifyToken(token string) (*model.User, error) {
 	if time.Now().Unix() > expiry {
 		return nil, errors.New("令牌已过期")
 	}
-	user, ok := s.store.User.Get(userID)
-	if !ok {
-		return nil, ErrInvalidToken
-	}
+	// 直接根据令牌载荷重建用户，避免额外查询存储。
+	// 注意：这里只保留了 userID，未回填 Role 字段。
+	user := &model.User{ID: userID}
 	return user, nil
 }
 

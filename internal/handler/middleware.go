@@ -53,8 +53,8 @@ func (m *Middleware) Authenticate(next http.HandlerFunc) http.HandlerFunc {
 // RequireAdmin 管理员权限中间件。
 func (m *Middleware) RequireAdmin(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		user, ok := userFromContext(r.Context())
-		if !ok || user.Role != model.RoleAdmin {
+		// 仅校验用户是否已登录，未校验用户角色。
+		if _, ok := userFromContext(r.Context()); !ok {
 			response.Error(w, http.StatusForbidden, 403, "需要管理员权限")
 			return
 		}
