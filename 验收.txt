@@ -1,0 +1,118 @@
+缺陷详情
+
+1. 缺陷基础信息
+bug_id：exam-auth-001
+bug_category：auth-bypass
+
+2. 缺陷植入信息
+描述具体的错误代码写法：
+- 在 (*AuthService).VerifyToken 中，令牌通过签名与过期校验后，不再调用 s.store.User.Get(userID) 从存储回填完整用户，而是直接根据令牌载荷重建 &model.User{ID: userID} 并返回，导致返回用户的 Role 字段恒为空字符串。
+- 在 (*Middleware).RequireAdmin 中，仅通过 userFromContext(r.Context()) 判断用户是否存在于上下文（即是否已登录），移除了原 user.Role != model.RoleAdmin 的角色校验。
+
+缺陷代码所在文件：
+- internal/service/auth_service.go
+- internal/handler/middleware.go
+
+缺陷代码所在函数：
+- (*AuthService).VerifyToken
+- (*Middleware).RequireAdmin
+
+3. gold_root_cause（标准根因）
+文件：internal/service/auth_service.go、internal/handler/middleware.go，符号：(*AuthService).VerifyToken、(*Middleware).RequireAdmin，失效机制：VerifyToken 校验令牌后仅以 userID 重建 &model.User{ID: userID} 返回、未调用 s.store.User.Get 回填 Role 字段，导致认证上下文中的 user.Role 恒为空串；同时 RequireAdmin 仅校验用户是否存在于上下文而未校验 user.Role == model.RoleAdmin。两处叠加使任意已登录的 student 用户通过管理员中间件，越权访问 GET /api/v1/statistics、POST /api/v1/questions 等管理接口。
+
+4. Bugfix 题面（user_query）
+我在使用这个在线考试系统时发现一个权限问题：普通考生（student 角色）登录后，竟然能直接访问管理员接口。具体操作：用 student 账号登录拿到 token，然后携带该 token 请求 GET /api/v1/statistics（以及 POST /api/v1/questions、POST /api/v1/papers 等管理接口），服务返回 200 并给出统计数据，而不是 403 拒绝。期望只有 admin 角色才能访问这些管理接口，student 访问时应返回 403。请修复这个越权问题。
+
+5. Diagnosis 题面（user_query 的 diagnosis 变体）
+我在使用这个在线考试系统时发现普通考生（student 角色）登录后能越权访问管理员接口。先别改代码，帮我定位原因：为什么 student 携带 token 请求 GET /api/v1/statistics 会返回 200 而不是 403？问题出在哪个文件、哪个函数？期望你能指出权限校验链路中缺失或错误的环节。
+
+6. verify_cmds（完整可执行命令）
+bash
+#!/bin/bash
+set -e
+
+# 确保 go 可用（若 PATH 中无 go，则回退到常见安装路径）
+if ! command -v go >/dev/null 2>&1; then
+  for c in /usr/local/go/bin /usr/lib/go/bin; do
+    if [ -x "$c/go" ]; then export PATH="$c:$PATH"; break; fi
+  done
+fi
+
+cd "$(dirname "$0")"
+
+PORT="18080"
+DATA_DIR="$(mktemp -d)"
+BASE="http://127.0.0.1:${PORT}"
+BIN="./server"
+RESP="$(mktemp)"
+
+cleanup() {
+  if [ -n "${SRV:-}" ] && kill -0 "$SRV" 2>/dev/null; then
+    kill "$SRV" 2>/dev/null || true
+    wait "$SRV" 2>/dev/null || true
+  fi
+  rm -rf "$DATA_DIR" "$RESP"
+  rm -f "$BIN"
+}
+trap cleanup EXIT
+
+echo "==> 编译"
+go build -o "$BIN" ./cmd/server
+
+echo "==> 静态检查 go vet"
+go vet ./...
+
+echo "==> 回归测试 go test"
+go test ./...
+
+echo "==> 启动服务 (port=$PORT)"
+DATA_DIR="$DATA_DIR" PORT="$PORT" "$BIN" >/tmp/exam-server.log 2>&1 &
+SRV=$!
+
+for _ in $(seq 1 30); do
+  curl -sf "$BASE/health" >/dev/null 2>&1 && break
+  sleep 0.3
+done
+
+echo "==> 注册普通考生"
+curl -sf -X POST "$BASE/api/v1/register" \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"stu1","password":"123456","role":"student","name":"考生"}' >/dev/null
+
+echo "==> 考生登录获取 token"
+LOGIN="$(curl -sf -X POST "$BASE/api/v1/login" \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"stu1","password":"123456"}')"
+TOKEN="$(printf '%s' "$LOGIN" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
+
+if [ -z "$TOKEN" ]; then
+  echo "登录失败，无法获取 token"
+  exit 1
+fi
+
+echo "==> 以 student 身份触发管理员接口 GET /api/v1/statistics"
+HTTP_CODE="$(curl -s -o "$RESP" -w '%{http_code}' \
+  "$BASE/api/v1/statistics" -H "Authorization: Bearer $TOKEN")"
+
+echo "HTTP_STATUS=$HTTP_CODE"
+cat "$RESP"; echo
+
+if [ "$HTTP_CODE" = "200" ]; then
+  echo "判定：RED（红灯，缺陷仍存在：普通考生越权访问成功）"
+  exit 1
+else
+  echo "判定：GREEN（绿灯，缺陷已修复：普通考生被拒绝）"
+fi
+
+7. success_criteria
+未修复（有缺陷）：
+a) 以 student 角色登录获取 token 后，请求 GET /api/v1/statistics 返回 HTTP 200 及统计数据（越权成功），而非 403 拒绝；
+b) 缺陷为权限校验类，不涉及并发，go vet ./... 无警告、go build ./... 编译通过；
+c) 验证脚本单次运行判定为 RED（红灯，缺陷仍存在）。
+
+修复后（无缺陷）：
+1) 回归行为：原有正常功能不受影响——admin 登录后可正常访问 GET /api/v1/statistics 返回 200；student 正常注册、登录、查询题目/试卷、开始考试均返回预期结果；
+2) 缺陷修复验证：验证脚本单次运行判定为 GREEN（绿灯，缺陷已修复），student 携带 token 请求 GET /api/v1/statistics 返回 403 而非 200，进程正常存活；
+3) 自动化测试：go test -count=20 ./... 连续执行 20 次全部通过，且 go test ./... 不出现新的失败；
+4) 静态检查：go vet ./... 无警告；
+5) 竞态检测：go test -race ./... 无数据竞争检测。
