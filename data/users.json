@@ -1,0 +1,11 @@
+[
+  {
+    "id": "u-b4bc36cf1a72b868",
+    "username": "admin",
+    "password_hash": "c3c28b71a8ebeb34940103715131754419a71617ea073a7de94ed8265c335c79",
+    "salt": "00d5fa7da6f39ed2f855dd89d2d5ad8c",
+    "role": "admin",
+    "name": "管理员",
+    "created_at": 1787025114
+  }
+]

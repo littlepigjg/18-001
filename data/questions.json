@@ -1,0 +1,132 @@
+[
+  {
+    "id": "q-sample-3",
+    "type": "multiple",
+    "content": "以下哪些属于 Go 标准库中的包？",
+    "options": [
+      "net/http",
+      "encoding/json",
+      "gin",
+      "fmt"
+    ],
+    "answer": [
+      "net/http",
+      "encoding/json",
+      "fmt"
+    ],
+    "score": 20,
+    "difficulty": 2,
+    "category": "Go语言",
+    "tags": [
+      "标准库"
+    ],
+    "created_at": 1787025114,
+    "updated_at": 1787025114
+  },
+  {
+    "id": "q-sample-4",
+    "type": "judge",
+    "content": "Go 语言支持使用 defer 语句延迟执行函数调用。",
+    "options": [
+      "正确",
+      "错误"
+    ],
+    "answer": [
+      "正确"
+    ],
+    "score": 10,
+    "difficulty": 1,
+    "category": "Go语言",
+    "tags": [
+      "语法"
+    ],
+    "created_at": 1787025114,
+    "updated_at": 1787025114
+  },
+  {
+    "id": "q-sample-5",
+    "type": "single",
+    "content": "解析 JSON 数据应使用标准库中的哪个包？",
+    "options": [
+      "encoding/json",
+      "encoding/xml",
+      "encoding/csv",
+      "net/url"
+    ],
+    "answer": [
+      "encoding/json"
+    ],
+    "score": 10,
+    "difficulty": 2,
+    "category": "Go语言",
+    "tags": [
+      "JSON"
+    ],
+    "created_at": 1787025114,
+    "updated_at": 1787025114
+  },
+  {
+    "id": "q-sample-6",
+    "type": "judge",
+    "content": "Go 语言中 map 的遍历顺序是确定的。",
+    "options": [
+      "正确",
+      "错误"
+    ],
+    "answer": [
+      "错误"
+    ],
+    "score": 10,
+    "difficulty": 3,
+    "category": "Go语言",
+    "tags": [
+      "map"
+    ],
+    "created_at": 1787025114,
+    "updated_at": 1787025114
+  },
+  {
+    "id": "q-sample-1",
+    "type": "single",
+    "content": "以下哪个 Go 标准库类型用于实现互斥锁？",
+    "options": [
+      "sync.Mutex",
+      "sync.Once",
+      "sync.WaitGroup",
+      "context.Context"
+    ],
+    "answer": [
+      "sync.Mutex"
+    ],
+    "score": 10,
+    "difficulty": 1,
+    "category": "Go语言",
+    "tags": [
+      "并发"
+    ],
+    "created_at": 1787025114,
+    "updated_at": 1787025114
+  },
+  {
+    "id": "q-sample-2",
+    "type": "single",
+    "content": "HTTP 状态码 404 表示什么含义？",
+    "options": [
+      "未找到资源",
+      "服务器内部错误",
+      "请求成功",
+      "未授权"
+    ],
+    "answer": [
+      "未找到资源"
+    ],
+    "score": 10,
+    "difficulty": 1,
+    "category": "网络",
+    "tags": [
+      "HTTP"
+    ],
+    "created_at": 1787025114,
+    "updated_at": 1787025114
+  }
+]

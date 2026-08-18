@@ -1,15 +1,16 @@
-# benzhi.Dockerfile - 轻量级延迟任务调度器
-# 注意：容器内必须保留完整 Go 工具链，不能使用多阶段编译
-
+# 评测专用 Dockerfile（企业在线考试系统）
+# 说明：保留完整 Go 工具链，可在容器内继续 go build / go run。
 FROM golang:1.22
 
 WORKDIR /app
 
-# 复制所有源代码（本项目仅用标准库，无需 go mod download）
+# 拷贝全部源代码
 COPY . .
 
-# 预编译验证
-RUN go build ./...
+# 预下载依赖并编译验证（纯标准库，无第三方依赖）
+RUN go mod download && go build ./...
 
-# 默认启动命令
+EXPOSE 8080
+
+# 启动服务（容器内重新编译运行）
 CMD ["go", "run", "./cmd/server"]

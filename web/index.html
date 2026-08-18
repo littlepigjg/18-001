@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>企业在线考试系统</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; margin: 0; background: #f5f6fa; color: #2f3542; }
+  header { background: #2f3542; color: #fff; padding: 14px 24px; display: flex; justify-content: space-between; align-items: center; }
+  header h1 { font-size: 18px; margin: 0; }
+  main { max-width: 1080px; margin: 24px auto; padding: 0 16px; }
+  .card { background: #fff; border-radius: 8px; padding: 20px; margin-bottom: 20px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  .card h2 { margin-top: 0; font-size: 16px; border-bottom: 1px solid #eee; padding-bottom: 10px; }
+  button { background: #1e90ff; color: #fff; border: none; padding: 8px 14px; border-radius: 4px; cursor: pointer; font-size: 14px; }
+  button.secondary { background: #747d8c; }
+  button.danger { background: #ff4757; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  input, select { padding: 8px 10px; border: 1px solid #dfe4ea; border-radius: 4px; font-size: 14px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #f1f2f6; }
+  th { color: #747d8c; font-weight: 500; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+  .tag { background: #eef3ff; color: #1e90ff; border-radius: 10px; padding: 2px 8px; font-size: 12px; margin-right: 4px; }
+  #loginPanel input { display: block; margin-bottom: 10px; min-width: 260px; }
+  .muted { color: #a4b0be; }
+  .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+  .stat-box { background: #f8f9fb; border-radius: 6px; padding: 16px; text-align: center; }
+  .stat-box .num { font-size: 24px; font-weight: 700; color: #1e90ff; }
+  pre { background: #f8f9fb; padding: 12px; border-radius: 6px; overflow: auto; font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>企业在线考试系统</h1>
+  <div id="userBar"><span class="muted">未登录</span></div>
+</header>
+<main>
+  <div id="loginPanel" class="card">
+    <h2>登录</h2>
+    <div class="row">
+      <input id="username" placeholder="用户名 (admin)" value="admin" />
+      <input id="password" placeholder="密码 (admin123)" value="admin123" type="password" />
+      <button onclick="login()">登录</button>
+    </div>
+    <div class="muted">默认管理员账号：admin / admin123</div>
+  </div>
+
+  <div id="app" style="display:none">
+    <div class="card">
+      <h2>题库管理</h2>
+      <div class="row">
+        <button onclick="loadQuestions()">刷新题目</button>
+        <span id="qCount" class="muted"></span>
+      </div>
+      <table id="questionTable">
+        <thead><tr><th>ID</th><th>类型</th><th>内容</th><th>分类</th><th>分值</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>自动组卷</h2>
+      <div class="row">
+        <input id="paperTitle" placeholder="试卷标题" value="Go 语言测试卷" />
+        <input id="paperCount" placeholder="抽题数量" value="3" style="width:90px" />
+        <select id="paperCategory">
+          <option value="">全部分类</option>
+          <option>Go语言</option>
+          <option>网络</option>
+        </select>
+        <button onclick="autoPaper()">自动组卷</button>
+      </div>
+      <table id="paperTable">
+        <thead><tr><th>ID</th><th>标题</th><th>总分</th><th>状态</th><th>操作</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>我的考试</h2>
+      <div class="row">
+        <button onclick="loadExams()">刷新考试</button>
+        <input id="examPaperId" placeholder="输入已发布试卷ID" style="min-width:220px" />
+        <button onclick="startExam()">开始考试</button>
+      </div>
+      <table id="examTable">
+        <thead><tr><th>ID</th><th>试卷</th><th>状态</th><th>得分</th><th>操作</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+
+    <div class="card" id="statCard">
+      <h2>成绩统计</h2>
+      <button class="secondary" onclick="loadStatistics()">加载统计</button>
+      <div id="statResult" style="margin-top:12px"></div>
+    </div>
+
+    <div class="card">
+      <h2>操作日志</h2>
+      <pre id="log"></pre>
+    </div>
+  </div>
+</main>
+
+<script>
+let token = '';
+let me = null;
+
+function log(msg) {
+  const el = document.getElementById('log');
+  el.textContent = (new Date().toLocaleTimeString()) + ' ' + msg + '\n' + el.textContent;
+}
+
+async function api(path, method, body) {
+  const opt = { method, headers: {} };
+  if (token) opt.headers['Authorization'] = 'Bearer ' + token;
+  if (body) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
+  const res = await fetch(path, opt);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.message || ('HTTP ' + res.status));
+  return data;
+}
+
+async function login() {
+  try {
+    const u = document.getElementById('username').value.trim();
+    const p = document.getElementById('password').value;
+    const data = await api('/api/v1/login', 'POST', { username: u, password: p });
+    token = data.data.token; me = data.data.user;
+    document.getElementById('userBar').innerHTML = '当前用户：<b>' + me.username + '</b> (' + me.role + ')';
+    document.getElementById('loginPanel').style.display = 'none';
+    document.getElementById('app').style.display = 'block';
+    if (me.role !== 'admin') document.getElementById('statCard').style.display = 'none';
+    await Promise.all([loadQuestions(), loadPapers(), loadExams()]);
+    log('登录成功：' + me.username);
+  } catch (e) { alert('登录失败：' + e.message); }
+}
+
+async function loadQuestions() {
+  const data = await api('/api/v1/questions', 'GET');
+  const rows = data.data.map(q => `<tr>
+    <td>${q.id}</td><td>${q.type}</td><td>${q.content}</td>
+    <td><span class="tag">${q.category}</span></td><td>${q.score}</td>
+  </tr>`).join('');
+  document.getElementById('questionTable').querySelector('tbody').innerHTML = rows;
+  document.getElementById('qCount').textContent = '共 ' + data.data.length + ' 题';
+}
+
+async function autoPaper() {
+  try {
+    const title = document.getElementById('paperTitle').value;
+    const count = parseInt(document.getElementById('paperCount').value, 10);
+    const category = document.getElementById('paperCategory').value;
+    const data = await api('/api/v1/papers/auto', 'POST', { title, count, category, duration: 60 });
+    log('自动组卷成功：' + data.data.id);
+    await loadPapers();
+  } catch (e) { alert(e.message); }
+}
+
+async function loadPapers() {
+  const data = await api('/api/v1/papers', 'GET');
+  const rows = data.data.map(p => `<tr>
+    <td>${p.id}</td><td>${p.title}</td><td>${p.total_score}</td>
+    <td>${p.status}</td>
+    <td>${p.status === 'draft' ? `<button class="secondary" onclick="publish('${p.id}')">发布</button>` : `<button onclick="fillPaper('${p.id}')">选用</button>`}</td>
+  </tr>`).join('');
+  document.getElementById('paperTable').querySelector('tbody').innerHTML = rows;
+}
+
+async function publish(id) {
+  try { await api('/api/v1/papers/' + id + '/publish', 'POST'); log('已发布试卷 ' + id); await loadPapers(); }
+  catch (e) { alert(e.message); }
+}
+
+function fillPaper(id) { document.getElementById('examPaperId').value = id; }
+
+async function startExam() {
+  try {
+    const paperId = document.getElementById('examPaperId').value.trim();
+    if (!paperId) { alert('请输入试卷ID'); return; }
+    const data = await api('/api/v1/exams/start', 'POST', { paper_id: paperId });
+    log('开始考试：' + data.data.id);
+    await loadExams();
+    submitDemo(data.data.id);
+  } catch (e) { alert(e.message); }
+}
+
+// 演示：自动提交一份作答
+async function submitDemo(examId) {
+  try {
+    const answers = [
+      { question_id: 'q-sample-1', answer: ['sync.Mutex'] },
+      { question_id: 'q-sample-2', answer: ['未找到资源'] },
+      { question_id: 'q-sample-3', answer: ['net/http', 'encoding/json', 'fmt'] }
+    ];
+    const data = await api('/api/v1/exams/' + examId + '/submit', 'POST', { answers });
+    log('提交并判分：得分 ' + data.data.score + '/' + data.data.total_score);
+    await loadExams();
+  } catch (e) { log('提交失败：' + e.message); }
+}
+
+async function loadExams() {
+  const data = await api('/api/v1/exams', 'GET');
+  const rows = data.data.map(e => `<tr>
+    <td>${e.id}</td><td>${e.paper_id}</td><td>${e.status}</td>
+    <td>${e.score}/${e.total_score}</td>
+    <td>${e.status === 'graded' ? '' : `<button onclick="submitDemo('${e.id}')">提交</button>`}</td>
+  </tr>`).join('');
+  document.getElementById('examTable').querySelector('tbody').innerHTML = rows;
+}
+
+async function loadStatistics() {
+  try {
+    const data = await api('/api/v1/statistics', 'GET');
+    const s = data.data;
+    document.getElementById('statResult').innerHTML =
+      `<div class="stat-grid">
+        <div class="stat-box"><div class="num">${s.total_exams}</div>考试次数</div>
+        <div class="stat-box"><div class="num">${s.average_score}</div>平均分</div>
+        <div class="stat-box"><div class="num">${s.highest_score}</div>最高分</div>
+        <div class="stat-box"><div class="num">${s.lowest_score}</div>最低分</div>
+        <div class="stat-box"><div class="num">${s.pass_rate}%</div>及格率</div>
+      </div>`;
+  } catch (e) { alert(e.message); }
+}
+</script>
+</body>
+</html>
