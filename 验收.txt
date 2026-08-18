@@ -1,0 +1,135 @@
+缺陷详情
+
+1. 缺陷基础信息
+bug_id：exam-slice-002
+bug_category：slice
+
+2. 缺陷植入信息
+在 compareAnswer 函数中，删除了作答长度与标准答案长度的校验（原代码 `if len(answer) != len(q.Answer) { return false }`），并将比较循环由 `for i := range a` 改为 `for i := 0; i < len(a) || i < len(b); i++`，直接按下标访问 `a[i]` 与 `b[i]`，未做任何长度校验。
+缺陷代码所在文件：internal/service/grade_service.go
+缺陷代码所在函数：compareAnswer
+
+3. gold_root_cause（标准根因）
+文件：internal/service/grade_service.go，符号：compareAnswer，失效机制：判分比较作答与标准答案前未校验二者长度，直接按下标访问切片元素 a[i]/b[i]；当作答项数量与标准答案数量不一致（多于或少于）时，循环下标 i 会超出较短切片的范围，触发 runtime error: index out of range panic。
+
+4. Bugfix 题面（user_query）
+用户在使用在线考试系统提交试卷时，遇到服务异常。当某道题作答的选项数量与正确答案数量不一致（例如多选题标准答案有 3 个选项，但只提交了 1 个，或提交了多于 3 个选项）时，调用提交考试接口 POST /api/v1/exams/{id}/submit 返回 HTTP 500 "服务器内部错误"，服务日志出现 "panic recovered"，panic 内容为 "index out of range"。期望作答数量与标准答案数量不一致时，判分能正常完成并判定为答错，而不是导致服务崩溃。请修复此问题。
+
+5. Diagnosis 题面（user_query 的 diagnosis 变体）
+用户在使用在线考试系统提交试卷时，遇到服务异常。当某道题作答的选项数量与正确答案数量不一致（例如多选题标准答案有 3 个选项，但只提交了 1 个，或提交了多于 3 个选项）时，调用提交考试接口 POST /api/v1/exams/{id}/submit 返回 HTTP 500 "服务器内部错误"，服务日志出现 "panic recovered"，panic 内容为 "index out of range"。先别改代码，帮我定位一下这个问题的原因：为什么作答数量与标准答案不一致会导致 panic？问题出在哪个文件、哪个函数里？
+
+6. verify_cmds（完整可执行命令）
+bash
+#!/bin/bash
+set -e
+
+# 定位 go 命令（若不在 PATH 中，则从常见安装路径补充）
+if ! command -v go >/dev/null 2>&1; then
+  for p in /usr/local/go/bin/go /usr/lib/go/bin/go /opt/go/bin/go; do
+    if [ -x "$p" ]; then
+      export PATH="$(dirname "$p"):$PATH"
+      break
+    fi
+  done
+fi
+
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$PROJECT_DIR"
+
+PORT=18090
+BIN="$PROJECT_DIR/server"
+DATA_DIR="$(mktemp -d)"
+SERVER_LOG="$DATA_DIR/server.log"
+
+cleanup() {
+  if [ -n "${SRV_PID:-}" ]; then
+    kill "$SRV_PID" 2>/dev/null || true
+    wait "$SRV_PID" 2>/dev/null || true
+  fi
+  rm -rf "$DATA_DIR"
+  rm -f "$BIN"
+}
+trap cleanup EXIT
+
+echo "==> 环境准备：编译"
+go build -o server ./cmd/server
+
+echo "==> 回归检查：静态检查与测试"
+go vet ./...
+go test ./...
+
+echo "==> 启动服务（使用临时数据目录）"
+DATA_DIR="$DATA_DIR" PORT="$PORT" "$BIN" > "$SERVER_LOG" 2>&1 &
+SRV_PID=$!
+
+for i in $(seq 1 100); do
+  if curl -sf "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 0.1
+done
+
+BASE="http://127.0.0.1:$PORT"
+
+echo "==> 登录管理员"
+TOKEN=$(curl -s -X POST "$BASE/api/v1/login" \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"admin123"}' | jq -r '.data.token')
+if [ -z "$TOKEN" ] || [ "$TOKEN" = "null" ]; then
+  echo "登录失败"
+  exit 1
+fi
+
+echo "==> 组卷并发布（多选题 q-sample-3，标准答案 3 项）"
+PAPER_ID=$(curl -s -X POST "$BASE/api/v1/papers" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"验收卷","question_ids":["q-sample-3"],"duration":30}' | jq -r '.data.id')
+if [ -z "$PAPER_ID" ] || [ "$PAPER_ID" = "null" ]; then
+  echo "组卷失败"
+  exit 1
+fi
+curl -s -X POST "$BASE/api/v1/papers/$PAPER_ID/publish" \
+  -H "Authorization: Bearer $TOKEN" >/dev/null
+
+echo "==> 开始考试"
+EXAM_ID=$(curl -s -X POST "$BASE/api/v1/exams/start" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d "{\"paper_id\":\"$PAPER_ID\"}" | jq -r '.data.id')
+if [ -z "$EXAM_ID" ] || [ "$EXAM_ID" = "null" ]; then
+  echo "开始考试失败"
+  exit 1
+fi
+
+echo "==> 触发缺陷：多选题 q-sample-3 仅提交 1 项（标准答案 3 项）"
+HTTP=$(curl -s -o "$DATA_DIR/resp.json" -w '%{http_code}' \
+  -X POST "$BASE/api/v1/exams/$EXAM_ID/submit" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"answers":[{"question_id":"q-sample-3","answer":["encoding/json"]}]}')
+
+echo "提交接口 HTTP 状态码：$HTTP"
+
+if [ "$HTTP" = "500" ]; then
+  echo "判定：RED（红灯）—— 缺陷仍存在：作答数量与标准答案不一致时触发 panic"
+  if grep -q 'panic recovered' "$SERVER_LOG"; then
+    echo "证据：服务日志出现 panic recovered"
+  fi
+  exit 1
+else
+  echo "判定：GREEN（绿灯）—— 缺陷已修复：作答数量与标准答案不一致时不再 panic"
+  exit 0
+fi
+
+7. success_criteria
+未修复（有缺陷）：
+a) 提交考试时某道题作答项数量与标准答案数量不一致（如多选题 q-sample-3 标准答案 3 项、仅提交 1 项），调用 POST /api/v1/exams/{id}/submit 返回 HTTP 500，服务日志出现 "panic recovered"（panic 内容为 index out of range）；
+b) 验证脚本单次运行判定为 RED（红灯，缺陷仍存在）。
+
+修复后（无缺陷）：
+1) 回归行为：原有正常功能不受影响（正常的注册/登录、题目查询、组卷、发布试卷、开始考试、正常作答提交判分均成功返回预期结果）；
+2) 缺陷修复验证：验证脚本单次运行判定为 GREEN（绿灯，缺陷已修复），提交作答数量与标准答案数量不一致时不再 panic，判分正常完成（数量不一致判定为答错），进程正常存活；
+3) 自动化测试：go test -count=20 ./... 连续执行 20 次，全部通过，且 go test ./... 不出现新的失败；
+4) 静态检查：go vet ./... 无警告；
+5) 竞态检测：go test -race ./... 无数据竞争检测。

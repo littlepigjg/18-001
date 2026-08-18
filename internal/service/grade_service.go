@@ -59,9 +59,12 @@ func (s *GradeService) Grade(exam *model.Exam) error {
 func compareAnswer(q *model.Question, answer []string) bool {
 	a := append([]string(nil), answer...)
 	b := append([]string(nil), q.Answer...)
+	if len(a) != len(b) {
+		return false
+	}
 	sort.Strings(a)
 	sort.Strings(b)
-	for i := 0; i < len(a) || i < len(b); i++ {
+	for i := 0; i < len(a); i++ {
 		if strings.TrimSpace(a[i]) != strings.TrimSpace(b[i]) {
 			return false
 		}
