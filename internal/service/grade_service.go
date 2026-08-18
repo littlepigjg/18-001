@@ -43,7 +43,7 @@ func (s *GradeService) Grade(exam *model.Exam) error {
 			continue
 		}
 		if compareAnswer(q, ans.Answer) {
-			total = scoreMap[ans.QuestionID]
+			total += scoreMap[ans.QuestionID]
 			correct = countCorrect(correct)
 		}
 	}
