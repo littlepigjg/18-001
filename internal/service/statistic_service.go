@@ -33,6 +33,18 @@ func (s *StatisticService) GetStatistics() *model.Statistics {
 		Distribution: make([]model.ScoreBucket, 0),
 	}
 
+	// 无已判分考试时返回零值统计，避免除零产生 NaN 导致 JSON 编码失败
+	// 进而在响应头已写出后写出空响应体。
+	if len(graded) == 0 {
+		stat.AverageScore = 0
+		stat.HighestScore = 0
+		stat.LowestScore = 0
+		stat.PassCount = 0
+		stat.PassRate = 0
+		stat.Distribution = buildDistribution(graded)
+		return stat
+	}
+
 	total := 0
 	highest := -1
 	lowest := -1
@@ -52,11 +64,12 @@ func (s *StatisticService) GetStatistics() *model.Statistics {
 		}
 	}
 
-	stat.AverageScore = float64(total) / float64(len(graded))
+	count := len(graded)
+	stat.AverageScore = float64(total) / float64(count)
 	stat.HighestScore = highest
 	stat.LowestScore = lowest
 	stat.PassCount = passCount
-	stat.PassRate = float64(passCount) / float64(len(graded)) * 100
+	stat.PassRate = float64(passCount) / float64(count) * 100
 	stat.Distribution = buildDistribution(graded)
 	return stat
 }

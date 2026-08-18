@@ -29,8 +29,20 @@ func Error(w http.ResponseWriter, status int, code int, message string) {
 }
 
 // write 写入 JSON 响应。
+//
+// 注意：必须在写入 body 前完成序列化。若先 WriteHeader 再用 Encoder.Encode
+// 直接写 ResponseWriter，一旦编码失败（如值含 NaN/Inf），头部已提交无法回退，
+// 调用方又吞掉错误，最终会返回已设状态码但响应体为空的响应（例如 HTTP 200 + 0 字节）。
+// 因此先 Marshal 到 buffer：成功后再写头与体；失败则返回 500 错误响应。
 func write(w http.ResponseWriter, status int, body interface{}) {
+	payload, err := json.Marshal(body)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"code":500,"message":"响应序列化失败"}`))
+		return
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
+	_, _ = w.Write(payload)
 }
