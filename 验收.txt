@@ -1,0 +1,119 @@
+缺陷详情
+
+1. 缺陷基础信息
+bug_id：exam-nilptr-001
+bug_category：nil
+
+2. 缺陷植入信息
+在 SubmitExam 方法中，使用空白标识符 _ 忽略 store.Exam.Get 返回的 ok 布尔值，删除原有的 if !ok 判空分支，直接解引用可能为 nil 的 exam 指针并访问其 Status 字段。
+缺陷代码所在文件：internal/service/exam_service.go
+缺陷代码所在函数：(*ExamService).SubmitExam
+
+3. gold_root_cause（标准根因）
+文件：internal/service/exam_service.go，符号：(*ExamService).SubmitExam，失效机制：函数调用 s.store.Exam.Get(examID) 时用空白标识符 _ 忽略返回的 ok 布尔值，未判断考试记录是否存在，当 examID 不存在时 Get 返回 nil 指针，随后直接访问 exam.Status 触发空指针解引用，导致 "invalid memory address or nil pointer dereference" panic。
+
+4. Bugfix 题面（user_query）
+用户在提交考试时，使用不存在的考试 ID 调用 POST /api/v1/exams/{id}/submit 接口，服务返回 HTTP 500 "服务器内部错误"，服务端日志出现 "invalid memory address or nil pointer dereference" panic。期望提交不存在的考试 ID 时返回明确的错误提示（"考试记录不存在"），而不是触发 panic 崩溃。
+
+5. Diagnosis 题面（user_query 的 diagnosis 变体）
+先别改代码，帮我定位一下这个问题：用户在提交考试时，使用不存在的考试 ID 调用 POST /api/v1/exams/{id}/submit 接口，服务返回 HTTP 500 "服务器内部错误"，服务端日志出现 "invalid memory address or nil pointer dereference" panic。为什么提交不存在的考试 ID 会导致 panic？问题出在哪个文件、哪个函数里？
+
+6. verify_cmds（完整可执行命令）
+bash
+#!/bin/bash
+set -e
+
+# 定位项目根目录（脚本所在目录）
+cd "$(dirname "$0")"
+
+# 确保 go 可执行文件在 PATH 中（脚本独立可运行，不依赖外部环境变量）
+if ! command -v go >/dev/null 2>&1; then
+  export PATH="$PATH:/usr/local/go/bin"
+fi
+
+PORT=18080
+DATA_DIR="$(mktemp -d)"
+BIN="./server"
+LOG="$(mktemp)"
+RESP="$(mktemp)"
+PID=""
+
+cleanup() {
+  if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
+    kill "$PID" 2>/dev/null || true
+    wait "$PID" 2>/dev/null || true
+  fi
+  rm -f "$BIN" "$LOG" "$RESP"
+  rm -rf "$DATA_DIR"
+}
+trap cleanup EXIT
+
+echo "==> 环境准备：编译"
+go build -o "$BIN" ./cmd/server
+
+echo "==> 回归检查：go vet"
+go vet ./...
+
+echo "==> 回归检查：go test"
+go test ./...
+
+echo "==> 启动服务（端口 $PORT）"
+DATA_DIR="$DATA_DIR" PORT="$PORT" "$BIN" >"$LOG" 2>&1 &
+PID=$!
+
+READY=0
+for i in $(seq 1 50); do
+  if curl -sf "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
+    READY=1
+    break
+  fi
+  sleep 0.2
+done
+if [ "$READY" != "1" ]; then
+  echo "服务启动失败"; cat "$LOG"; exit 1
+fi
+
+echo "==> 登录获取令牌"
+curl -s -X POST "http://127.0.0.1:$PORT/api/v1/login" \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"admin123"}' >"$RESP"
+TOKEN=$(sed -E 's/.*"token":"([^"]+)".*/\1/' "$RESP")
+if [ -z "$TOKEN" ] || [ "$TOKEN" = "$RESP" ]; then
+  echo "登录失败"; cat "$RESP"; exit 1
+fi
+
+echo "==> 触发缺陷：提交不存在的考试 ID"
+HTTP_CODE=$(curl -s -o "$RESP" -w '%{http_code}' \
+  -X POST "http://127.0.0.1:$PORT/api/v1/exams/e-not-exist/submit" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"answers":[]}')
+BODY=$(cat "$RESP")
+
+echo "HTTP_CODE=$HTTP_CODE"
+echo "BODY=$BODY"
+
+if [ "$HTTP_CODE" = "500" ] && grep -q "nil pointer dereference" "$LOG"; then
+  echo "判定：RED（红灯，缺陷仍存在：提交不存在的考试 ID 触发 nil pointer dereference panic）"
+  exit 1
+elif [ "$HTTP_CODE" = "400" ] && echo "$BODY" | grep -q "考试记录不存在"; then
+  echo "判定：GREEN（绿灯，缺陷已修复：提交不存在的考试 ID 返回 考试记录不存在）"
+  exit 0
+else
+  echo "判定：UNKNOWN（HTTP_CODE=$HTTP_CODE）"
+  cat "$LOG"
+  exit 2
+fi
+
+7. success_criteria
+未修复（有缺陷）：
+  a) 对不存在的 exam_id（如 e-not-exist）调用 POST /api/v1/exams/e-not-exist/submit，服务返回 HTTP 500 "服务器内部错误"，服务端日志出现 "invalid memory address or nil pointer dereference" panic；
+  b) 本缺陷为 nil 指针类，不涉及数据竞争（go test -race 无对应竞态点，但 go test ./... 与 go vet ./... 应通过）；
+  c) 验证脚本单次运行判定为 RED（红灯，缺陷仍存在）。
+
+修复后（无缺陷）：
+  1) 回归行为：正常登录、查询题目、查询试卷、开始考试、提交已存在考试等原有功能均成功返回预期结果；
+  2) 缺陷修复验证：验证脚本单次运行判定为 GREEN（绿灯，缺陷已修复），对不存在的 exam_id 调用 submit 返回 400 "考试记录不存在"，不再 panic，进程正常存活；
+  3) 自动化测试：go test -count=20 ./... 连续执行 20 次全部通过，且 go test ./... 不出现新的失败；
+  4) 静态检查：go vet ./... 无警告；
+  5) 竞态检测：go test -race ./... 无数据竞争检测。
