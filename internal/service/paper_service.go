@@ -79,10 +79,6 @@ func (s *PaperService) AutoGenerate(creator string, req *model.AutoPaperRequest)
 	rand.Shuffle(len(pool), func(i, j int) {
 		pool[i], pool[j] = pool[j], pool[i]
 	})
-	// 抽取数量不能超过候选池大小，否则会发生切片越界
-	if req.Count > len(pool) {
-		req.Count = len(pool)
-	}
 	selected := pool[:req.Count]
 
 	paper := &model.Paper{

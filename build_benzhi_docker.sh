@@ -11,14 +11,27 @@ IMAGE_NAME="${1:-exam-system}"
 TAG="${2:-latest}"
 PLATFORM="${3:-linux/amd64}"
 
+# 根据目标平台选择运行阶段：amd64 保留 Go 工具链，arm64 使用静态 scratch 镜像
+case "${PLATFORM}" in
+  linux/amd64)
+    TARGET="runtime-toolchain"
+    ;;
+  linux/arm64)
+    TARGET="runtime-scratch"
+    ;;
+  *)
+    TARGET="runtime-toolchain"
+    ;;
+esac
+
 # 检查 Docker 是否可用
 if ! command -v docker >/dev/null 2>&1; then
   echo "错误：未检测到 Docker，请先安装并启动 Docker。" >&2
   exit 1
 fi
 
-echo "构建镜像：${IMAGE_NAME}:${TAG}（平台：${PLATFORM}）"
-docker build -f benzhi.Dockerfile --platform "${PLATFORM}" -t "${IMAGE_NAME}:${TAG}" .
+echo "构建镜像：${IMAGE_NAME}:${TAG}（平台：${PLATFORM}，阶段：${TARGET}）"
+docker build -f benzhi.Dockerfile --platform "${PLATFORM}" --target "${TARGET}" -t "${IMAGE_NAME}:${TAG}" .
 
 echo ""
 echo "构建成功。运行示例："
