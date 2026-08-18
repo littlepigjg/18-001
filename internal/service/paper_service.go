@@ -75,6 +75,9 @@ func (s *PaperService) AutoGenerate(creator string, req *model.AutoPaperRequest)
 	if req.Count <= 0 {
 		req.Count = len(pool)
 	}
+	if req.Count > len(pool) {
+		req.Count = len(pool)
+	}
 	// 随机打乱候选题目顺序
 	rand.Shuffle(len(pool), func(i, j int) {
 		pool[i], pool[j] = pool[j], pool[i]

@@ -1,0 +1,108 @@
+缺陷详情
+
+1. 缺陷基础信息
+bug_id：exam-slice-001
+bug_category：slice
+
+2. 缺陷植入信息
+在 AutoGenerate 方法中移除了“抽取数量不能超过候选池大小”的上限校验，导致直接执行 pool[:req.Count] 切片。当 req.Count 大于候选池大小 len(pool) 时，切片上界超出切片容量，触发切片越界 panic。
+缺陷代码所在文件：internal/service/paper_service.go
+缺陷代码所在函数：(*PaperService).AutoGenerate
+
+3. gold_root_cause（标准根因）
+文件：internal/service/paper_service.go，符号：(*PaperService).AutoGenerate，失效机制：函数在对候选题目 pool 执行 rand.Shuffle 后，未校验抽取数量 req.Count 是否超过候选池大小 len(pool)，直接执行 pool[:req.Count] 切片操作。当 count 大于候选池题数时，切片上界超出切片容量，触发 runtime error: slice bounds out of range panic，最终被 Recover 中间件捕获并返回 500 服务器内部错误。
+
+4. Bugfix 题面（user_query）
+用户在使用在线考试系统的自动组卷功能时，调用 POST /api/v1/papers/auto 接口，传入 count 大于候选池题数的值（例如候选池只有 6 道题，却传 count=9999），服务返回 500 "服务器内部错误"，服务端日志出现 panic recovered。期望自动组卷接口在 count 超过候选池大小时正常处理（例如按候选池大小截断，或返回明确的参数错误提示），而不是触发 panic。请修复此问题。
+
+5. Diagnosis 题面（user_query 的 diagnosis 变体）
+用户在使用在线考试系统的自动组卷功能时，调用 POST /api/v1/papers/auto 接口，传入 count 大于候选池题数的值（例如候选池只有 6 道题，却传 count=9999），服务返回 500 "服务器内部错误"，服务端日志出现 panic recovered。先别改代码，帮我定位一下这个问题的原因：为什么 count 超过候选池大小时会导致服务报错？问题出在哪个文件、哪个函数里？
+
+6. verify_cmds（完整可执行命令）
+bash
+#!/bin/bash
+set -e
+
+cd "$(dirname "$0")"
+
+# 定位 Go 工具链（兼容 go 不在 PATH 的环境）
+if command -v go >/dev/null 2>&1; then
+  GO=go
+elif [ -x /usr/local/go/bin/go ]; then
+  GO=/usr/local/go/bin/go
+else
+  echo "未找到 go 工具链" >&2
+  exit 1
+fi
+
+PORT=18082
+BASE="http://127.0.0.1:${PORT}"
+LOG="/tmp/exam_verify_server.log"
+BIN="server"
+DATA_DIR="$(mktemp -d)"
+
+cleanup() {
+  if [ -n "${SRV:-}" ]; then
+    kill "${SRV}" 2>/dev/null || true
+    wait "${SRV}" 2>/dev/null || true
+  fi
+  rm -f "${BIN}"
+  rm -rf "${DATA_DIR}"
+}
+trap cleanup EXIT
+
+echo "==> 1. 编译"
+"${GO}" build -o "${BIN}" ./cmd/server
+
+echo "==> 2. 回归检查：go vet + go test"
+"${GO}" vet ./...
+"${GO}" test ./...
+
+echo "==> 3. 启动服务（使用临时数据目录）"
+rm -f "${LOG}"
+DATA_DIR="${DATA_DIR}" PORT="${PORT}" "./${BIN}" >"${LOG}" 2>&1 &
+SRV=$!
+
+# 等待服务就绪
+for i in $(seq 1 50); do
+  if curl -s "${BASE}/health" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 0.2
+done
+
+echo "==> 4. 登录获取管理员 token"
+TOKEN=$(curl -s -X POST "${BASE}/api/v1/login" \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"admin123"}' \
+  | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+
+if [ -z "${TOKEN}" ]; then
+  echo "登录失败，无法获取 token" >&2
+  exit 1
+fi
+
+echo "==> 5. 触发缺陷：count 远大于候选池题数"
+HTTP_CODE=$(curl -s -o /tmp/exam_verify_resp.json -w '%{http_code}' \
+  -X POST "${BASE}/api/v1/papers/auto" \
+  -H "Authorization: Bearer ${TOKEN}" \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"验收测试卷","count":9999,"duration":60}')
+echo "HTTP_CODE=${HTTP_CODE}"
+
+sleep 0.5
+
+echo "==> 6. 判定"
+if grep -q 'panic recovered' "${LOG}"; then
+  echo "=========================================="
+  echo "RESULT: RED（红灯，缺陷仍存在）"
+  echo "自动组卷在 count 超过候选池大小时触发 panic"
+  grep 'panic recovered' "${LOG}" || true
+  echo "=========================================="
+  exit 1
+fi
+
+echo "=========================================="
+echo "RESULT: GREEN（绿灯，缺陷已修复）"
+echo "自动组卷在 count 超过候选池大小时未触发 panic"
+echo "=========================================="
