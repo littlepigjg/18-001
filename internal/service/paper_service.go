@@ -75,6 +75,10 @@ func (s *PaperService) AutoGenerate(creator string, req *model.AutoPaperRequest)
 	if req.Count <= 0 {
 		req.Count = len(pool)
 	}
+	// 当请求题数超过候选池大小时，按候选池大小截断，避免切片越界 panic
+	if req.Count > len(pool) {
+		req.Count = len(pool)
+	}
 	// 随机打乱候选题目顺序
 	rand.Shuffle(len(pool), func(i, j int) {
 		pool[i], pool[j] = pool[j], pool[i]
