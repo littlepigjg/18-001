@@ -1,0 +1,102 @@
+缺陷详情
+
+1. 缺陷基础信息
+bug_id：exam-logic-001
+bug_category：logic
+
+2. 缺陷植入信息
+在 GetStatistics 方法中删除了对已判分考试数量的前置校验（原代码中的 `if len(graded) == 0 { return stat }`），导致无已判分考试时仍继续执行平均分与及格率计算，用总分为 0 除以考试数量 0，产生 NaN。
+缺陷代码所在文件：internal/service/statistic_service.go
+缺陷代码所在函数：(*StatisticService).GetStatistics
+
+3. gold_root_cause（标准根因）
+文件：internal/service/statistic_service.go，符号：(*StatisticService).GetStatistics，失效机制：函数在计算平均分与及格率时未校验已判分考试数量，直接执行 float64(total)/float64(len(graded))，当无已判分考试时 total 与 len(graded) 均为 0，发生 0/0 得到浮点数 NaN，随后 JSON 序列化该 NaN 值失败（json: unsupported value: NaN），导致统计接口返回空响应体（HTTP 200 但无有效 JSON）。
+
+4. Bugfix 题面（user_query）
+用户在使用企业在线考试系统时，清空全部已判分考试后，调用 GET /api/v1/statistics 成绩统计接口，接口返回 HTTP 200 但响应体为空（0 字节），无法解析出任何统计数据 JSON。期望在无已判分考试时，接口能正常返回有效 JSON（如 total_exams 为 0、average_score 为 0、pass_rate 为 0），而不是空响应体。请修复此问题。
+
+5. Diagnosis 题面（user_query 的 diagnosis 变体）
+用户在使用企业在线考试系统时，清空全部已判分考试后，调用 GET /api/v1/statistics 成绩统计接口，接口返回 HTTP 200 但响应体为空（0 字节），无法解析出统计数据 JSON。先别改代码，帮我定位一下这个问题的原因：为什么无已判分考试时统计接口会返回空响应体？问题出在哪个文件、哪个函数里？
+
+6. verify_cmds（完整可执行命令）
+bash
+#!/bin/bash
+set -e
+
+# 环境准备：确保 go 命令可用
+if ! command -v go >/dev/null 2>&1; then
+  if [ -x /usr/local/go/bin/go ]; then
+    export PATH="$PATH:/usr/local/go/bin"
+  fi
+fi
+
+WORKDIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$WORKDIR"
+
+PORT=18089
+BIN="$WORKDIR/server"
+TMPDATA=$(mktemp -d)
+SRV_PID=""
+SRV_LOG=$(mktemp)
+
+cleanup() {
+  if [ -n "$SRV_PID" ]; then
+    kill "$SRV_PID" 2>/dev/null || true
+    wait "$SRV_PID" 2>/dev/null || true
+  fi
+  rm -rf "$TMPDATA"
+  rm -f "$BIN" "$SRV_LOG"
+}
+trap cleanup EXIT
+
+echo "[1/5] 编译"
+go build -o "$BIN" ./cmd/server
+
+echo "[2/5] 静态检查与回归测试"
+go vet ./...
+go test ./...
+
+echo "[3/5] 准备数据并启动服务（清空已判分考试）"
+cp -r "$WORKDIR/data"/* "$TMPDATA"/
+echo '[]' > "$TMPDATA/exams.json"
+DATA_DIR="$TMPDATA" PORT="$PORT" "$BIN" > "$SRV_LOG" 2>&1 &
+SRV_PID=$!
+sleep 1
+
+echo "[4/5] 触发缺陷：无已判分考试时调用统计接口"
+TOKEN=$(curl -s -X POST "http://127.0.0.1:$PORT/api/v1/login" \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"admin123"}' \
+  | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+
+if [ -z "$TOKEN" ]; then
+  echo "登录失败，无法获取令牌"
+  exit 2
+fi
+
+BODY=$(curl -s "http://127.0.0.1:$PORT/api/v1/statistics" \
+  -H "Authorization: Bearer $TOKEN")
+
+echo "统计接口响应体: [$BODY]"
+
+echo "[5/5] 判定"
+if printf '%s' "$BODY" | grep -q '"average_score"'; then
+  echo "GREEN：缺陷已修复，统计接口返回有效 JSON"
+  exit 0
+else
+  echo "RED：缺陷仍存在，统计接口 JSON 序列化失败（响应体为空/无有效 JSON）"
+  exit 1
+fi
+
+7. success_criteria
+未修复（有缺陷）：
+a) 清空已判分考试后调用 GET /api/v1/statistics，接口返回 HTTP 200 但响应体为空（0 字节、无有效 JSON），JSON 序列化失败（json: unsupported value: NaN），客户端无法解析出统计数据。
+b) 本缺陷为逻辑缺陷（除零产生 NaN），非并发数据竞争，go test -race ./... 无法检测到该缺陷；缺陷可通过上述接口空响应体表现稳定复现。
+c) 验证脚本单次运行判定为 RED（红灯，缺陷仍存在）。
+
+修复后（无缺陷）：
+1) 回归行为：原有正常统计功能不受影响——存在已判分考试时，统计接口正确返回 total_exams、average_score、highest_score、lowest_score、pass_count、pass_rate、distribution 等字段；无已判分考试时正确返回全 0 的统计数据。
+2) 缺陷修复验证：验证脚本单次运行判定为 GREEN（绿灯，缺陷已修复），清空已判分考试后调用 GET /api/v1/statistics 返回有效 JSON（包含 total_exams=0、average_score=0），不再出现空响应体。
+3) 自动化测试：go test -count=20 ./... 连续执行 20 次全部通过，且 go test ./... 不出现新的失败。
+4) 静态检查：go vet ./... 无警告。
+5) 竞态检测：go test -race ./... 无数据竞争检测。

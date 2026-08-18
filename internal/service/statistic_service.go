@@ -33,6 +33,10 @@ func (s *StatisticService) GetStatistics() *model.Statistics {
 		Distribution: make([]model.ScoreBucket, 0),
 	}
 
+	if len(graded) == 0 {
+		return stat
+	}
+
 	total := 0
 	highest := -1
 	lowest := -1
