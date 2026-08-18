@@ -53,7 +53,10 @@ func (s *QuestionService) CreateQuestion(req *model.CreateQuestionRequest) (*mod
 
 // UpdateQuestion 更新题目。
 func (s *QuestionService) UpdateQuestion(id string, req *model.CreateQuestionRequest) (*model.Question, error) {
-	q, _ := s.store.Question.Get(id)
+	q, ok := s.store.Question.Get(id)
+	if !ok {
+		return nil, ErrQuestionNotFound
+	}
 	q.Type = req.Type
 	q.Content = strings.TrimSpace(req.Content)
 	q.Options = req.Options
