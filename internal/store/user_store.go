@@ -72,5 +72,6 @@ func (s *UserStore) persistLocked() error {
 	for _, u := range s.users {
 		list = append(list, u)
 	}
-	return s.file.save(userFile, list)
+	_, err := s.file.save(userFile, list)
+	return err
 }

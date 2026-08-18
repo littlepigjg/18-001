@@ -94,5 +94,6 @@ func (s *PaperStore) persistLocked() error {
 	for _, p := range s.papers {
 		list = append(list, p)
 	}
-	return s.file.save(paperFile, list)
+	_, err := s.file.save(paperFile, list)
+	return err
 }

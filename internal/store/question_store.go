@@ -114,5 +114,6 @@ func (s *QuestionStore) persistLocked() error {
 	for _, q := range s.questions {
 		list = append(list, q)
 	}
-	return s.file.save(questionFile, list)
+	_, err := s.file.save(questionFile, list)
+	return err
 }

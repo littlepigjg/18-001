@@ -37,21 +37,20 @@ func (s *jsonFileStore) load(name string, v interface{}) error {
 	return json.Unmarshal(data, v)
 }
 
-// save 将 v 序列化后写入文件。
-// 使用 os.OpenFile 显式管理文件句柄，便于注入资源泄漏缺陷（移除 Close）。
-func (s *jsonFileStore) save(name string, v interface{}) error {
+// save 将 v 序列化后写入文件，并返回已打开的文件句柄。
+// 调用方负责在写入完成后关闭返回的句柄，避免文件描述符泄漏。
+func (s *jsonFileStore) save(name string, v interface{}) (*os.File, error) {
 	if err := os.MkdirAll(s.dir, 0o755); err != nil {
-		return err
+		return nil, err
 	}
 	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	f, err := os.OpenFile(s.path(name), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer f.Close()
 	_, err = f.Write(data)
-	return err
+	return f, err
 }

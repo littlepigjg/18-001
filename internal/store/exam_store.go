@@ -96,5 +96,6 @@ func (s *ExamStore) persistLocked() error {
 	for _, e := range s.exams {
 		list = append(list, e)
 	}
-	return s.file.save(examFile, list)
+	_, err := s.file.save(examFile, list)
+	return err
 }
